@@ -2,6 +2,8 @@
 
 Raft distributed consensus, implemented from scratch in Node.js: five nodes elect a leader, replicate a log, and serve a fault-tolerant key-value store. No dependencies, no network, no API keys. Every run happens on a deterministic virtual clock, so the same seed always produces the same election, the same partition behavior, the same everything.
 
+**Deep dive:** [DEEP-DIVE.md](DEEP-DIVE.md) explains the internals in full: how a step of the virtual clock moves messages, the commit rule and why it only counts current-term entries, how a restarted node rebuilds its store by replaying its log, where determinism comes from, what the tests do and do not establish, and the known limitations.
+
 ## What it does
 
 - **A real Raft implementation** (`src/raft.mjs`): leader election with randomized timeouts, log replication with consistency checks, commit rules, and step-down on higher terms. Pure logic, no timers or IO.
@@ -32,7 +34,7 @@ Requires Node 18 or newer. Zero dependencies, nothing to install.
 bash demo.sh
 
 # tests only (15 tests)
-npm test
+node --test tests/raft.test.mjs
 
 # scripted fault-injection demo only
 npm run demo
@@ -63,4 +65,5 @@ web/server.mjs    dashboard server (GET /api/state, POST /api/control)
 web/index.html    self-contained dashboard page (vanilla JS, dark theme)
 tests/raft.test.mjs  15 deterministic tests
 demo.sh           runs tests then the demo, exits non-zero on failure
+DEEP-DIVE.md      the long explanation: internals, tradeoffs, limits
 ```
