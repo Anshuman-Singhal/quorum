@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { Cluster } from '../src/cluster.mjs';
 import { RaftNode } from '../src/raft.mjs';
 import { mulberry32 } from '../src/net.mjs';
+import { KVStore } from '../src/kv.mjs';
 
 function liveLeaders(c) {
   return c.ids.filter((id) => {
@@ -296,5 +297,16 @@ describe('node-level safety', () => {
     const replies = votes.flatMap((m) => a.receive(m, 1000));
     assert.ok(replies.every((r) => r.voteGranted === false));
     assert.equal(a.role, 'leader');
+  });
+});
+
+describe('kv digest', () => {
+  it('does not collide when entries flatten to the same text', () => {
+    const a = new KVStore();
+    a.apply({ type: 'set', key: 'a', value: 1 });
+    a.apply({ type: 'set', key: 'b', value: 2 });
+    const b = new KVStore();
+    b.apply({ type: 'set', key: 'a=1b', value: 2 });
+    assert.notEqual(a.digest(), b.digest());
   });
 });
