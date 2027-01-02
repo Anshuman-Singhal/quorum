@@ -23,7 +23,7 @@ The code is four source files, a demo script, a test file, and a small web dashb
 | `src/kv.mjs` | The state machine. A Map wrapper that applies `set` and `delete` ops, plus an FNV-1a digest over the sorted contents so two nodes can be compared with one string. |
 | `src/cluster.mjs` | The wiring. Owns the virtual clock, the node records, fault injection (partition, crash, restart), client writes, event logging, and the JSON snapshot the dashboard and tests read. |
 | `bin/demo.mjs` | A scripted fault-injection scenario on seed 4242 with PASS/FAIL assertions at each phase. |
-| `tests/raft.test.mjs` | 15 deterministic tests in 5 groups, run with `node:test`. |
+| `tests/raft.test.mjs` | 20 deterministic tests in 7 groups, run with `node:test`. |
 | `web/server.mjs` | Dashboard server. Steps one cluster on a real timer and exposes state and control endpoints over HTTP. |
 | `web/index.html` | The dashboard page. Vanilla JS, polls state every 500ms, renders node cards and the event log. |
 | `demo.sh` | Runs the tests, then the demo, and exits non-zero if either fails. |
@@ -116,7 +116,7 @@ A partitioned leader hears neither of these, because no messages reach it. It st
 
 Partitions are exactly two sets of node ids. Traffic inside a set flows; traffic across sets is dropped. A node listed in neither set can talk to everyone, which none of the scenarios use, but it is how the code behaves.
 
-One honest gap: `dropProb` exists in `Network` and defaults to 0, and `Cluster` constructs its network with defaults and exposes no way to change it. So random message loss is implemented but never exercised by the demo, tests, or dashboard. Partitions and crashes are the faults actually covered.
+`Cluster` exposes the drop rate as its `dropProb` option and hands it to `Network`. The default is 0, and because the drop draw already happened on every send, existing seeded scenarios are unchanged. Values outside 0..1 are rejected at construction.
 
 ## Determinism
 
@@ -187,20 +187,21 @@ The page itself is one self-contained HTML file. It polls `/api/state` every 500
 
 ## Tests: what they establish, and what they do not
 
-The suite has 15 tests in 5 groups, all on fixed seeds, all run through the virtual clock:
+The suite has 20 tests in 7 groups, all on fixed seeds, all run through the virtual clock:
 
 - Leader election (3 tests): exactly one leader is elected; a healthy leader is stable over 10 virtual seconds with no re-elections; and across a partition, a leader crash, and a heal, no term ever has two leaders. That last test parses the event log for "became leader" lines and checks the per-term invariant directly, and also asserts there is never more than one live leader while the network is whole. It allows two live leaders during a partition and briefly after a heal, because a stale leader cannot know it is stale until a higher-term message reaches it. The invariant Raft actually promises is one leader per term, and that is what the test enforces.
 - Client writes (4 tests): a write commits and reaches every node; a write to a follower is refused with the right leader hint; five writes apply in write order on every node, checked against each node's log; a delete converges and the key is gone.
 - Fault tolerance (4 tests): a minority leader's commit index stays frozen and its write times out; committed keys survive a leader crash and re-election, and writes continue; a crashed follower restarts and converges after missing four writes; after a heal, logs and digests are identical everywhere and an uncommitted minority write does not leak into state.
 - Determinism (2 tests): the same seed run twice gives a byte-identical event sequence; a different seed gives a different one.
 - Node-level safety (2 tests): a stale-term RequestVote does not disturb a sitting leader and gets no vote; a candidate with a shorter log cannot get a vote from a node holding an entry.
+- KV digest (1 test): two stores whose entries flatten to the same text still get different digests.
+- Random message drops (4 tests): at 30% loss the cluster still elects, commits, and converges with drops counted; at 100% loss nobody is elected and nothing is delivered; the same seed reproduces the same leader, drop count, and digests; a `dropProb` outside 0..1 is rejected.
 
 The limits matter as much as the coverage:
 
 - Seeds are fixed and few. Nothing runs randomized or fuzzed scenarios, sweeps seeds, or throws random fault schedules at the cluster. A bug that only appears on untested seeds or timings would not be caught.
 - Everything runs in one process on the virtual clock. Message reordering beyond the latency model, duplicated delivery, slow or stuck nodes (as opposed to cleanly crashed ones), and real network behavior are out of scope.
 - The checks are state comparisons (digests, log JSON, event parsing), not a model checker. There is no exhaustive exploration of interleavings.
-- `dropProb` is never enabled, as noted above, so random loss is untested.
 
 In short: the tests establish that the implementation follows the protocol correctly on the scenarios it was designed around, reproducibly. They do not establish correctness in general, and no finite test suite for Raft does.
 
@@ -212,7 +213,7 @@ Requires Node 18 or newer (developed and verified on Node 24). No dependencies, 
 # full verification: tests, then the scripted demo
 bash demo.sh
 
-# tests only (15 tests)
+# tests only (20 tests)
 node --test tests/raft.test.mjs
 
 # scripted fault-injection demo only
@@ -231,7 +232,7 @@ The seams are where the files meet:
 - A new operation type: add a branch in `KVStore.apply` and a client method on `Cluster` modeled on `clientDelete`. Ops are plain objects carried through the log untouched by `raft.mjs`, so no consensus changes are needed. The digest picks up new ops automatically as long as values stay JSON-serializable.
 - A different state machine: anything with `apply(op)`, `get`, `size`, and `digest` can replace `KVStore` in `Cluster`'s node records. Raft only guarantees the ops arrive in the same order everywhere; what they mean is the state machine's business.
 - Cluster size and ids: `new Cluster({n, seed, ids})` already parameterizes both. The demo, tests, and dashboard all fix `n` at 5, but nothing in `src/` assumes five nodes. Even sizes work mechanically and are a good way to see why odd sizes are preferred: a 2-2 split in a 4-node cluster can elect nobody.
-- Turning on random drops: `Network` accepts `dropProb`, but `Cluster` does not pass options through. Wiring that up means adding an option to the `Cluster` constructor and handing it to `new Network(...)`. Expect election timing in existing scenarios to shift, since drop draws consume the shared RNG.
+- Tuning message loss: `new Cluster({ dropProb: 0.3 })` drops 30% of sends, drawn from the shared RNG, so lossy runs are still reproducible from the seed. The dashboard does not expose a control for it yet.
 - A real transport: `RaftNode` is already transport-free. A networked version would keep `raft.mjs` as is, replace `Network` with sockets, and drive `tick(now)` from a real timer, calling `receive` as messages arrive and sending whatever both return. The hard parts of that project are the ones this one simulates away: durable storage for the persistent state (currently an in-memory snapshot), and message duplication and reordering on real networks.
 
 ## Known limitations
@@ -244,5 +245,4 @@ Stated plainly:
 - Reads are not linearizable. `Cluster.get` reads one node's local store and can return stale values.
 - `nextIndex` backtracking moves one index per failed round trip. Correct, but slow to realign a follower whose log diverged a long way back.
 - Partitions are a single split into two sets. No asymmetric or partial-mesh fault shapes.
-- Random message drops are implemented in the network but not wired into the cluster, so they are untested.
 - One process, one thread, virtual time. It models Raft's logic, not its deployment.

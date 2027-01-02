@@ -7,11 +7,11 @@ Raft distributed consensus, implemented from scratch in Node.js: five nodes elec
 ## What it does
 
 - **A real Raft implementation** (`src/raft.mjs`): leader election with randomized timeouts, log replication with consistency checks, commit rules, and step-down on higher terms. Pure logic, no timers or IO.
-- **A deterministic network simulator** (`src/net.mjs`): seeded latency, drop probability, network partitions, and node crashes, all reproducible.
+- **A deterministic network simulator** (`src/net.mjs`): seeded latency, drop probability (wired through `Cluster` as `dropProb`), network partitions, and node crashes, all reproducible.
 - **A replicated key-value store** (`src/kv.mjs`): the state machine every node applies the committed log to, with a content hash (digest) so you can verify convergence at a glance.
 - **A scripted fault-injection demo** (`bin/demo.mjs`): elects a leader, writes keys, partitions the leader into a minority of one, shows the majority re-electing and serving writes while the isolated node cannot commit, heals the partition, and proves every node converges to identical logs and data. Ends with PASS/FAIL assertions.
 - **A live dashboard** (`web/`): node cards (role, term, log length, commit index, digest), a scrolling event log, and buttons to partition the leader, crash the leader, heal, write, and reset.
-- **15 deterministic tests** (`tests/raft.test.mjs`): election safety, log matching, minority write rejection, crash recovery, post-heal convergence, and seed reproducibility.
+- **20 deterministic tests** (`tests/raft.test.mjs`): election safety, log matching, minority write rejection, crash recovery, post-heal convergence, random message drops, and seed reproducibility.
 
 ## Why it matters
 
@@ -33,7 +33,7 @@ Requires Node 18 or newer. Zero dependencies, nothing to install.
 # full verification: tests, then the scripted demo (under 30 seconds)
 bash demo.sh
 
-# tests only (15 tests)
+# tests only (20 tests)
 node --test tests/raft.test.mjs
 
 # scripted fault-injection demo only
@@ -63,7 +63,7 @@ src/cluster.mjs   wiring: clock, fault injection, client writes, snapshots
 bin/demo.mjs      scripted fault-injection demo with PASS/FAIL assertions
 web/server.mjs    dashboard server (GET /api/state, POST /api/control)
 web/index.html    self-contained dashboard page (vanilla JS, dark theme)
-tests/raft.test.mjs  15 deterministic tests
+tests/raft.test.mjs  20 deterministic tests
 demo.sh           runs tests then the demo, exits non-zero on failure
 DEEP-DIVE.md      the long explanation: internals, tradeoffs, limits
 ```
