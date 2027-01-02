@@ -9,12 +9,18 @@ import { Network, mulberry32 } from './net.mjs';
 import { KVStore } from './kv.mjs';
 
 export class Cluster {
-  constructor({ n = 5, seed = 1, ids = null } = {}) {
+  // dropProb is the chance the network drops any single message. It draws
+  // from the shared RNG, so a run with drops is still reproducible from the
+  // seed; the default of 0 keeps existing scenarios byte-for-byte identical.
+  constructor({ n = 5, seed = 1, ids = null, dropProb = 0 } = {}) {
+    if (!(dropProb >= 0 && dropProb <= 1)) {
+      throw new RangeError(`dropProb must be between 0 and 1, got ${dropProb}`);
+    }
     this.seed = seed;
     this.rng = mulberry32(seed); // single shared RNG: one deterministic draw order
     this.now = 0;
     this.ids = ids || Array.from({ length: n }, (_, i) => i + 1);
-    this.net = new Network(this.rng);
+    this.net = new Network(this.rng, { dropProb });
     this.nodes = new Map(); // id -> {node, kv, alive, persisted}
     for (const id of this.ids) {
       const peers = this.ids.filter((x) => x !== id);

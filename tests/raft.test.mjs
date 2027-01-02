@@ -310,3 +310,41 @@ describe('kv digest', () => {
     assert.notEqual(a.digest(), b.digest());
   });
 });
+
+describe('random message drops', () => {
+  it('still elects, commits, and converges with 30% of messages dropped', () => {
+    const c = new Cluster({ n: 5, seed: 42, dropProb: 0.3 });
+    const leader = elect(c, 10000);
+    assert.notEqual(leader, null);
+    const res = c.clientWrite('k', 'v', { timeoutMs: 10000 });
+    assert.equal(res.ok, true);
+    settle(c, 10000);
+    for (const id of c.ids) assert.equal(c.get('k', id), 'v');
+    assert.ok(c.net.dropped > 0, 'expected some messages to be dropped');
+  });
+
+  it('elects nobody when every message is dropped', () => {
+    const c = new Cluster({ n: 5, seed: 42, dropProb: 1 });
+    c.runUntil(() => false, 2000);
+    assert.equal(c.currentLeaderId(), null);
+    assert.equal(c.net.delivered, 0);
+    assert.ok(c.net.dropped > 0);
+  });
+
+  it('is reproducible from the seed', () => {
+    const run = () => {
+      const c = new Cluster({ n: 5, seed: 42, dropProb: 0.3 });
+      elect(c, 10000);
+      c.clientWrite('k', 'v', { timeoutMs: 10000 });
+      settle(c, 10000);
+      return { leader: c.currentLeaderId(), dropped: c.net.dropped, digests: digests(c) };
+    };
+    assert.deepEqual(run(), run());
+  });
+
+  it('rejects a dropProb outside 0..1', () => {
+    for (const dropProb of [-0.1, 1.5, NaN]) {
+      assert.throws(() => new Cluster({ dropProb }), RangeError);
+    }
+  });
+});
